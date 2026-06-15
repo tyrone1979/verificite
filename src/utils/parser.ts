@@ -348,7 +348,6 @@ function parseReferenceBlock(block: string): Reference | null {
     /"([^"]+)"/,           // 标准双引号 "..."
     /\u201c([^\u201c\u201d]+)\u201d/, // 智能引号 "..."
     /\u2018([^\u2018\u2019]+)\u2019/, // 单引号 '...'
-    /\.\s*([^.,]+)(?:\.|,)/, // 点号后的标题
     /\)\s*\.\s*([^.]+)/,    // 括号后的标题
   ];
 
@@ -376,8 +375,9 @@ function parseReferenceBlock(block: string): Reference | null {
     afterAuthor = afterAuthor.replace(/^\d{4}[a-z]?[.\s]*/, '');
     // 去掉开头的引号（标准引号 + 智能引号 + 单引号）
     afterAuthor = afterAuthor.replace(/^["'“”‘’]/, '');
-    // 取第一段作为标题（按句号分割）
-    const parts = afterAuthor.split(/[.]/).filter(p => p.trim().length > 5);
+    // 取第一段作为标题（按句号分割，但保护 X.X 版本号如 PubTator 3.0）
+    const protectedAuthor = afterAuthor.replace(/(\d)\.(\d)/g, '$1\x00$2');
+    const parts = protectedAuthor.split(/[.]/).filter(p => p.trim().length > 5).map(p => p.replace(/\x00/g, '.'));
     if (parts.length > 0) {
       title = parts[0].trim();
       // 如果标题中包含 "," 且长度>30，检查逗号后是否像期刊名（含年份/卷期）

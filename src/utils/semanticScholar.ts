@@ -78,7 +78,7 @@ export async function checkByDOI(doi: string): Promise<S2Result> {
     const response = await axios.get<S2Paper>(`${S2_API}/paper/DOI:${encodeURIComponent(doi)}`, {
       params: { fields: 'title,authors,year,externalIds,citationCount' },
       headers: getS2Headers(),
-      timeout: 15000,
+      timeout: 25000,
     });
 
     if (response.status === 200 && response.data) {
@@ -121,7 +121,7 @@ export async function checkByTitle(title: string): Promise<S2Result> {
         limit: 10,
       },
       headers: getS2Headers(),
-      timeout: 15000,
+      timeout: 25000,
     });
 
     if (response.status === 200 && response.data?.data) {
