@@ -294,22 +294,24 @@ function parseReferenceBlock(block: string): Reference | null {
       }
     }
 
-    // 后处理截断5：Vancouver 格式 — 多种策略截断标题词
+    // 后处理截断5：Vancouver 格式 — 检测 "Initial. TitleWord" 截断标题词
+    // 限制在 et al 之前的作者区域内（或前60字符），避免误匹配标题中的 "R. Detection" 等
+    const etAlIdx5 = author.search(/\bet\s+al\b/i);
+    const regionEnd = etAlIdx5 > 0 ? etAlIdx5 : Math.min(author.length, 60);
+    const authorRegion5 = author.substring(0, regionEnd);
     // 策略1: 检测 "Author. SameWord" 重复（如 "Dify. Dify:", "Flowise. Flowise"）
-    const dupMatch = author.match(/(\b\p{L}[\p{L}\-']*)\.\s+\1\b/u);
-    if (dupMatch && dupMatch.index !== undefined) {
-      author = author.substring(0, dupMatch.index + dupMatch[1].length + 1).trim();
-    } else if (author.length > 20) {
-      // 策略2: 从后往前找 "Word. TitleWord"，TitleWord > 5 字符 或含冒号
-      const vanMatches = [...author.matchAll(/\b([A-Z][a-zA-Z]{0,20})\.\s+([A-Z][a-zA-Z]{2,})/gu)];
-      for (let i = vanMatches.length - 1; i >= 0; i--) {
-        const m = vanMatches[i];
-        const beforeDot = m[1];
-        const afterDot = m[2];
-        if (/^(et|al)$/i.test(beforeDot)) continue;
-        const restOfString = author.substring((m.index ?? 0) + m[0].length);
-        const isTitleWord = afterDot.length > 5 || (afterDot.length > 2 && restOfString.includes(':'));
-        if (isTitleWord && (m.index ?? 0) > 0) {
+    const dupMatch5 = authorRegion5.match(/(\b\p{L}[\p{L}\-']*)\.\s+\1\b/u);
+    if (dupMatch5 && dupMatch5.index !== undefined) {
+      author = author.substring(0, dupMatch5.index + dupMatch5[1].length + 1).trim();
+    } else if (authorRegion5.length > 20) {
+      // 策略2: 从后往前找 "Initial. TitleWord"，TitleWord > 5 字符 或 block 中含冒号
+      const vanMatches5 = [...authorRegion5.matchAll(/\b([A-Z][a-zA-Z]{0,20})\.\s+([A-Z][a-zA-Z]{2,})/gu)];
+      for (let i = vanMatches5.length - 1; i >= 0; i--) {
+        const m = vanMatches5[i];
+        if (/^(et|al)$/i.test(m[1])) continue;
+        const restOfString5 = block.substring((m.index ?? 0) + m[0].length);
+        const isTitleWord5 = m[2].length >= 5 || (m[2].length > 2 && restOfString5.includes(':'));
+        if (isTitleWord5 && (m.index ?? 0) > 0) {
           author = author.substring(0, (m.index ?? 0) + m[1].length + 1).trim();
           break;
         }
@@ -359,6 +361,10 @@ function parseReferenceBlock(block: string): Reference | null {
       if (/^\(\d{4}[a-z]?(?:,\s*[^)]+)?\)$/.test(candidate) || /^\d{4}[a-z]?[.,]?$/.test(candidate)) {
         continue;
       }
+      // 过滤掉 URL/DOI 片段（如 "https://doi" 从 (4). https://doi.org... 中误匹配）
+      if (/^https?:\/\//i.test(candidate) || /^doi/i.test(candidate)) {
+        continue;
+      }
       // 去掉尾部的逗号（IEEE 格式标题以逗号结尾）
       candidate = candidate.replace(/,$/, '');
       title = candidate;
@@ -373,6 +379,8 @@ function parseReferenceBlock(block: string): Reference | null {
     // 去掉开头的年份如 (2026), (2026, March), 2026.
     afterAuthor = afterAuthor.replace(/^\(\d{4}[a-z]?(?:,\s*[^)]+)?\)[.\s]*/, '');
     afterAuthor = afterAuthor.replace(/^\d{4}[a-z]?[.\s]*/, '');
+    // 去掉期刊名后的年份+卷期（如 "... ACM Comput Surv 2015;47(4). https://doi.org/..."）
+    afterAuthor = afterAuthor.replace(/\s+(?:19|20)\d{2}[a-z]?\b\s*[;:,]\s*\d+.*/g, '');
     // 去掉开头的引号（标准引号 + 智能引号 + 单引号）
     afterAuthor = afterAuthor.replace(/^["'“”‘’]/, '');
     // 取第一段作为标题（按句号分割，但保护 X.X 版本号如 PubTator 3.0）
