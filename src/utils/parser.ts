@@ -182,12 +182,16 @@ export function extractReferences(text: string, skipValidation = false): Referen
     const trimmedLine = line.trim();
 
     // 检查是否是新条目的开始
+    // 使用 \p{L} (Unicode Letter) 支持带变音符号的字母如 Ö, é, ñ
     const isNewEntry =
-      /^\s*\[\d+\]/.test(trimmedLine) ||
-      /^\s*\d+[.\)]\s+/.test(trimmedLine) ||
-      /^\s*\d+\s*\.\s*[A-Z]/.test(trimmedLine) ||
-      /^\s*[A-Z][a-z]+/.test(trimmedLine) && trimmedLine.includes('(') && /\d{4}/.test(trimmedLine) ||
-      /^\s*[A-Z](?:\.\s+[A-Z]|\.\s*[A-Za-z])/.test(trimmedLine);  // S. C. Nardone 或 T. Kirubarajan 格式
+      /^\s*\[\d+\]/.test(trimmedLine) ||                           // [1] IEEE/GB格式
+      /^\s*\d+[.\)]\s+/.test(trimmedLine) ||                       // 1. 数字标号格式
+      /^\s*\d+\s*\.\s*\p{L}/u.test(trimmedLine) ||
+      /^\s*\p{L}[\p{L}\-']+/u.test(trimmedLine) && trimmedLine.includes('(') && /\d{4}/.test(trimmedLine) ||  // APA (Year)
+      /^\s*\p{L}(?:\.\s+\p{L}|\.\s*\p{L})/u.test(trimmedLine) ||  // S. C. Nardone 首字母缩写
+      /^\s*\p{L}[\p{L}\-']*\s+\p{L}[\p{L}\-']*(?:,\s+\p{L}[\p{L}\-']*\s+\p{L}[\p{L}\-']*)*\s+et\s+al\.?/iu.test(trimmedLine) ||  // Vancouver: Akbik A, Bergmann T et al.
+      /^\s*\p{L}[\p{L}\-']*\s+\p{L}[\p{L}\-']*,\s+\p{L}[\p{L}\-']*\s+\p{L}/iu.test(trimmedLine) ||  // Vancouver: Cohen KB, Hunter LE
+      /^\s*\p{L}[\p{L}\-']*(?:\s+\p{L}[\p{L}\-']*)?\.\s+\p{L}[^\n]{5,}/iu.test(trimmedLine);  // Vancouver: Dify. Title / Author. Title
 
     if (isNewEntry && currentBlock) {
       refBlocks.push(currentBlock.trim());
@@ -246,14 +250,14 @@ function parseReferenceBlock(block: string): Reference | null {
   // 尝试提取作者（支持 K. Hou 首字母缩写格式，也支持 & 分隔符）
   let author = 'Unknown';
   // 先用旧正则提取，然后通过多轮后处理截断标题词
-  const authorMatch = block.match(/^([A-Z][a-zA-Z\-\.\s',．&]+(?:,\s*(?:and\s+|&\s*)?[A-Z][a-zA-Z\-\.\s',．&]+)*)/);
+  const authorMatch = block.match(/^([\p{L}][\p{L}\-\.\s',．&]*(?:,\s*(?:and\s+|&\s*)?[\p{L}][\p{L}\-\.\s',．&]*)*)/u);
   if (authorMatch) {
     author = authorMatch[1].trim().replace(/[,.]$/, '');
 
     // 如果匹配结果中包含 "et al"，截断到 "et al." 为止
     const etAlMatch = author.match(/^(.*?et\s+al\.?)/i);
     if (etAlMatch && etAlMatch[1].length < author.length) {
-      author = etAlMatch[1].trim();
+      author = etAlMatch[1].trim().replace(/\.$/, '');
     }
 
     // 后处理截断1：关键词截断（URL、期刊名等非作者内容）
@@ -290,9 +294,33 @@ function parseReferenceBlock(block: string): Reference | null {
       }
     }
 
+    // 后处理截断5：Vancouver 格式 — 多种策略截断标题词
+    // 策略1: 检测 "Author. SameWord" 重复（如 "Dify. Dify:", "Flowise. Flowise"）
+    const dupMatch = author.match(/(\b\p{L}[\p{L}\-']*)\.\s+\1\b/u);
+    if (dupMatch && dupMatch.index !== undefined) {
+      author = author.substring(0, dupMatch.index + dupMatch[1].length + 1).trim();
+    } else if (author.length > 20) {
+      // 策略2: 从后往前找 "Word. TitleWord"，TitleWord > 5 字符 或含冒号
+      const vanMatches = [...author.matchAll(/\b([A-Z][a-zA-Z]{0,20})\.\s+([A-Z][a-zA-Z]{2,})/gu)];
+      for (let i = vanMatches.length - 1; i >= 0; i--) {
+        const m = vanMatches[i];
+        const beforeDot = m[1];
+        const afterDot = m[2];
+        if (/^(et|al)$/i.test(beforeDot)) continue;
+        const restOfString = author.substring((m.index ?? 0) + m[0].length);
+        const isTitleWord = afterDot.length > 5 || (afterDot.length > 2 && restOfString.includes(':'));
+        if (isTitleWord && (m.index ?? 0) > 0) {
+          author = author.substring(0, (m.index ?? 0) + m[1].length + 1).trim();
+          break;
+        }
+      }
+    }
+    // 去掉 Vancouver 截断可能留下的末尾点号
+    author = author.replace(/\.$/, '');
+
     // 后处理截断4：GB/T 7714 中文格式 — 按句号分割，取第一段作者
     // 中文格式：作者. 题目[J]. 期刊... — 第一个句号后是标题
-    if (!author && /^[\u4e00-\u9fa5]/.test(block)) {
+    if (!author && /[\u4e00-\u9fa5]/.test(block)) {
       const cnAuthorMatch = block.match(/^([\u4e00-\u9fa5][\u4e00-\u9fa5\w\-\.\s\',．&]*?)\./);
       if (cnAuthorMatch) {
         author = cnAuthorMatch[1].trim();
@@ -352,10 +380,16 @@ function parseReferenceBlock(block: string): Reference | null {
     const parts = afterAuthor.split(/[.]/).filter(p => p.trim().length > 5);
     if (parts.length > 0) {
       title = parts[0].trim();
-      // 如果标题中包含 "," 且长度>30，截断到逗号前（防止期刊名混入标题）
+      // 如果标题中包含 "," 且长度>30，检查逗号后是否像期刊名（含年份/卷期）
       const commaIdx = title.indexOf(',');
       if (commaIdx > 10 && title.length > 30) {
-        title = title.substring(0, commaIdx).trim();
+        const afterComma = title.substring(commaIdx + 1).trim();
+        // 只有逗号后包含年份、卷号、页码等期刊特征时才截断
+        const isJournalLike = /\b(?:19|20)\d{2}\b|(?:vol\.?|volume|no\.?|issue|pp\.?|pages?)\s*\d+/i.test(afterComma);
+        if (isJournalLike) {
+          title = title.substring(0, commaIdx).trim();
+        }
+        // 否则保留完整标题（逗号是标题的一部分）
       }
     }
   }

@@ -312,9 +312,7 @@ export default function App() {
 
                     <div className="flex items-center justify-between">
                       <p className="text-xs text-muted-foreground">
-                        <span className="font-medium">完整验证 / Full Verify</span>: CrossRef + OpenAlex + Semantic Scholar APIs
-                        <br />
-                        <span className="font-medium">快速验证 / Quick Verify</span>: Local heuristic rule analysis only
+                        <span className="font-medium">验证 / Verify</span>: CrossRef + OpenAlex + Semantic Scholar APIs
                       </p>
                       <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setShowFormats(!showFormats)}>
                         <BookOpen className="w-3.5 h-3.5 mr-1" />

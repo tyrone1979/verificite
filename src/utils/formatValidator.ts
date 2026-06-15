@@ -11,6 +11,7 @@ export type SupportedFormat =
   | 'ieee'
   | 'gb-t-7714'
   | 'numbered'
+  | 'vancouver'
   | 'nature'
   | 'springer'
   | 'ieee-xplore'
@@ -81,6 +82,17 @@ const FORMAT_SIGNATURES: { format: SupportedFormat; name: string; patterns: RegE
     minScore: 1,
   },
   {
+    format: 'vancouver',
+    name: 'Vancouver / NLM 格式',
+    patterns: [
+      /^[\p{L}][\p{L}\-']*\s+[\p{L}][\p{L}\-']*,\s+[\p{L}][\p{L}\-']+/um,     // Akbik A, Bergmann T
+      /^[\p{L}][\p{L}\-']*\s+[\p{L}][\p{L}\-']*\set\sal\.?\s+[\p{L}]/ium,  // Author A et al. Title
+      /[\p{L}][\p{L}\-']*\s+[\p{L}]\.?\s*\.\s*[\p{L}].*\d{4};\d+\(\d*\):/um, // ... Year;vol(issue):
+      /[\p{L}][\p{L}\-']*\s+[\p{L}]\.?\s*\.\s*[\p{L}].*\d{4};\d+:/um,         // ... Year;vol:
+    ],
+    minScore: 1,
+  },
+  {
     format: 'nature',
     name: 'Nature 格式',
     patterns: [
@@ -119,14 +131,18 @@ const FORMAT_SIGNATURES: { format: SupportedFormat; name: string; patterns: RegE
  * 用于匹配不完全符合上述标准格式但明显是参考文献的内容
  */
 const GENERIC_SIGNATURES: RegExp[] = [
-  // 作者名 + 年份
-  /[A-Z][a-z]+(?:,\s+[A-Z]\.?)*(?:\s+(?:and|&)\s+[A-Z][a-z]+(?:,\s+[A-Z]\.?)*)?\s*[,(]?\s*\d{4}[a-z]?\s*[)]?/,
-  // 作者名首字母格式 A. B. Author
+  // 作者名 + 年份 (APA style)
+  /[A-Z][a-z]+(?:,\s+[A-Z]\.?)*(?:\s+(?:and|&)\s+[A-Z][a-z]+(?:,\s+[A-Z]\.?)*)?\s*[,\(]?\s*\d{4}[a-z]?\s*[\)]?/,
+  // 作者名首字母格式 A. B. Author (IEEE style)
   /[A-Z]\.(?:\s+[A-Z]\.)*\s+[A-Z][a-z]+(?:,\s+(?:and\s+)?[A-Z]\.(?:\s+[A-Z]\.)*\s+[A-Z][a-z]+)*/,
+  // Vancouver: LastName Initial, LastName Initial. (e.g., "Akbik A, Bergmann T")
+  /[\p{L}][\p{L}\-']*\s+[\p{L}][\p{L}\-']*(?:,\s+[\p{L}][\p{L}\-']*\s+[\p{L}][\p{L}\-']*)*(?:\s+et\s+al\.?)?/u,
+  // Vancouver: Year;vol(issue):pages
+  /\d{4};\d+\(\d*\):[\d–\-]+/,
   // 带 DOI
   /doi[:\s/]+10\.\d{4,}\//i,
   // 期刊名标识
-  /(?:Journal|Proceedings|Conference|Transactions|Review|Letters)\s+(?:on|of|in|for)/i,
+  /(?:Journal|Proceedings|Conference|Transactions|Review|Letters|Bioinformatics|Nucleic\s+Acids)\s+(?:on|of|in|for)/i,
   // 卷期页码
   /(?:vol\.?\s*\d+|volume\s*\d+|pp\.?\s*\d+|pages?\s*\d+)/i,
 ];
