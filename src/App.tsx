@@ -21,7 +21,8 @@ import {
 import { extractReferences, validateFormat, listSupportedFormats } from '@/utils/parser';
 import type { FormatValidationResult } from '@/utils/parser';
 import { verifyReferences, generateReport, generateJSONReport } from '@/utils/validator';
-import type { ValidationReport } from '@/types/reference';
+import type { ValidationReport, VerificationResult } from '@/types/reference';
+import { verifyReference } from '@/utils/validator';
 import { ResultCard } from '@/components/ResultCard';
 import { StatsPanel } from '@/components/StatsPanel';
 import { ProgressBar } from '@/components/ProgressBar';
@@ -53,10 +54,49 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('input');
   const [formatResult, setFormatResult] = useState<FormatValidationResult | null>(null);
   const [showFormats, setShowFormats] = useState(false);
+  const [reverifyingId, setReverifyingId] = useState<string | null>(null);
 
   const handleProgress = useCallback((current: number, total: number) => {
     setProgress({ current, total });
   }, []);
+
+  // Re-verify a single suspicious reference
+  const handleReverify = useCallback(async (ref: VerificationResult['reference']) => {
+    setReverifyingId(ref.id);
+    try {
+      const result = await verifyReference(ref, {
+        useMultipleSources: true,
+        onProgress: handleProgress,
+      });
+
+      // Update the result in the report
+      setReport(prev => {
+        if (!prev) return prev;
+        const idx = prev.results.findIndex(r => r.reference.id === ref.id);
+        if (idx === -1) return prev;
+
+        const newResults = [...prev.results];
+        newResults[idx] = result;
+
+        // Recount stats
+        const verified = newResults.filter(r => r.status === 'VERIFIED').length;
+        const suspicious = newResults.filter(r => r.status === 'SUSPICIOUS').length;
+
+        return { ...prev, results: newResults, verified, suspicious };
+      });
+
+      if (result.status === 'VERIFIED') {
+        toast.success('Re-verified / 再次验证通过');
+      } else {
+        toast.info('Still suspicious / 仍存疑');
+      }
+    } catch (error) {
+      console.error('Re-verify error:', error);
+      toast.error('Re-verify failed / 再次验证失败');
+    } finally {
+      setReverifyingId(null);
+    }
+  }, [handleProgress]);
 
   const handleVerify = async () => {
     if (!inputText.trim()) {
@@ -347,7 +387,13 @@ export default function App() {
 
                     <div className="space-y-3">
                       {report.results.map((result, index) => (
-                        <ResultCard key={result.reference.id} result={result} index={index} />
+                        <ResultCard
+                          key={result.reference.id}
+                          result={result}
+                          index={index}
+                          onReverify={handleReverify}
+                          isReverifying={reverifyingId === result.reference.id}
+                        />
                       ))}
                     </div>
 

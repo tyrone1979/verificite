@@ -10,14 +10,17 @@ import {
   ExternalLink,
   Database,
   FileText,
+  RefreshCw,
 } from 'lucide-react';
 
 interface ResultCardProps {
   result: VerificationResult;
   index: number;
+  onReverify?: (reference: VerificationResult['reference']) => void;
+  isReverifying?: boolean;
 }
 
-export function ResultCard({ result, index }: ResultCardProps) {
+export function ResultCard({ result, index, onReverify, isReverifying }: ResultCardProps) {
   const [isOpen, setIsOpen] = useState(false);
   const { reference, status, sources, realTitle, realAuthors, realJournal, realYear, doi, url, titleSimilarity, authorMatch } = result;
 
@@ -43,6 +46,18 @@ export function ResultCard({ result, index }: ResultCardProps) {
                   <span className="text-xs text-muted-foreground">
                     Match {(titleSimilarity * 100).toFixed(0)}%
                   </span>
+                )}
+                {!isVerified && onReverify && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-2 text-xs ml-2"
+                    onClick={() => onReverify(reference)}
+                    disabled={isReverifying}
+                  >
+                    <RefreshCw className={`w-3 h-3 mr-1 ${isReverifying ? 'animate-spin' : ''}`} />
+                    {isReverifying ? 'Re-verifying...' : 'Re-verify / 再次验证'}
+                  </Button>
                 )}
               </div>
               <p className="text-sm font-medium text-foreground leading-relaxed">{reference.title}</p>
