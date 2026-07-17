@@ -65,6 +65,33 @@ function getS2Headers(): Record<string, string> {
 }
 
 /**
+ * 带重试的 S2 API 请求
+ */
+async function s2RequestWithRetry<T>(
+  url: string,
+  config: Parameters<typeof axios.get>[1],
+  retries = 1
+): Promise<{ data?: T; status: number; error?: unknown }> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    await throttleS2();
+    try {
+      const response = await axios.get<T>(url, { ...config, timeout: 25000 });
+      return { data: response.data, status: response.status };
+    } catch (error) {
+      const { type } = classifyError(error);
+      // 网络错误 / 限流 / 超时：重试
+      if ((type === 'network' || type === 'rate_limit' || type === 'timeout') && attempt < retries) {
+        await new Promise(r => setTimeout(r, 2000));
+        continue;
+      }
+      if (attempt === retries) return { status: 0, error };
+      return { status: 0, error };
+    }
+  }
+  return { status: 0 };
+}
+
+/**
  * 通过 DOI 查询 Semantic Scholar
  */
 export async function checkByDOI(doi: string): Promise<S2Result> {
@@ -72,35 +99,33 @@ export async function checkByDOI(doi: string): Promise<S2Result> {
     return { exists: false, apiCallSuccess: false, errorType: 'invalid_doi' };
   }
 
-  await throttleS2();
+  const result = await s2RequestWithRetry<S2Paper>(
+    `${S2_API}/paper/DOI:${encodeURIComponent(doi)}`,
+    { params: { fields: 'title,authors,year,externalIds,citationCount' }, headers: getS2Headers() },
+    1 // 1 次重试
+  );
 
-  try {
-    const response = await axios.get<S2Paper>(`${S2_API}/paper/DOI:${encodeURIComponent(doi)}`, {
-      params: { fields: 'title,authors,year,externalIds,citationCount' },
-      headers: getS2Headers(),
-      timeout: 25000,
-    });
-
-    if (response.status === 200 && response.data) {
-      const paper = response.data;
-      const authors = paper.authors?.map(a => a.name) || [];
-      return {
-        exists: true,
-        apiCallSuccess: true,
-        errorType: 'none',
-        doi,
-        titleSimilarity: 1.0,
-        realTitle: paper.title,
-        realAuthors: authors,
-        realYear: paper.year?.toString(),
-      };
-    }
-    return { exists: false, apiCallSuccess: true, errorType: 'not_found' };
-  } catch (error) {
-    const { type, message } = classifyError(error);
+  if (result.error) {
+    const { type, message } = classifyError(result.error);
     console.warn(`S2 DOI API error [${type}]: ${message}`);
     return { exists: false, apiCallSuccess: false, errorType: type };
   }
+
+  if (result.data) {
+    const paper = result.data;
+    const authors = paper.authors?.map(a => a.name) || [];
+    return {
+      exists: true,
+      apiCallSuccess: true,
+      errorType: 'none',
+      doi,
+      titleSimilarity: 1.0,
+      realTitle: paper.title,
+      realAuthors: authors,
+      realYear: paper.year?.toString(),
+    };
+  }
+  return { exists: false, apiCallSuccess: true, errorType: 'not_found' };
 }
 
 /**
@@ -111,70 +136,67 @@ export async function checkByTitle(title: string): Promise<S2Result> {
     return { exists: false, apiCallSuccess: false, errorType: 'invalid_input' };
   }
 
-  await throttleS2();
-
-  try {
-    const response = await axios.get<{ total: number; data: S2Paper[] }>(`${S2_API}/paper/search`, {
-      params: {
-        query: title,
-        fields: 'title,authors,year,externalIds,citationCount',
-        limit: 10,
-      },
+  const result = await s2RequestWithRetry<{ total: number; data: S2Paper[] }>(
+    `${S2_API}/paper/search`,
+    {
+      params: { query: title, fields: 'title,authors,year,externalIds,citationCount', limit: 10 },
       headers: getS2Headers(),
-      timeout: 25000,
-    });
+    },
+    1
+  );
 
-    if (response.status === 200 && response.data?.data) {
-      const papers = response.data.data;
-      if (papers.length === 0) {
-        return { exists: false, apiCallSuccess: true, errorType: 'none' };
-      }
-
-      const validPapers = papers.filter(p => p.title && p.title.trim().length >= 5);
-      if (validPapers.length === 0) {
-        return { exists: false, apiCallSuccess: true, errorType: 'invalid_response' };
-      }
-
-      const scoredPapers = validPapers.map(paper => ({
-        paper,
-        similarity: calculateTitleSimilarity(title, paper.title),
-      }));
-
-      scoredPapers.sort((a, b) => b.similarity - a.similarity);
-      const best = scoredPapers[0];
-
-      if (best.similarity >= 0.35) {
-        const paper = best.paper;
-        const authors = paper.authors?.map(a => a.name) || [];
-        const isGoodMatch = best.similarity >= 0.55;
-
-        return {
-          exists: isGoodMatch,
-          apiCallSuccess: true,
-          errorType: 'none',
-          titleSimilarity: best.similarity,
-          realTitle: paper.title,
-          realAuthors: authors,
-          realYear: paper.year?.toString(),
-          doi: paper.externalIds?.DOI,
-        };
-      }
-
-      return {
-        exists: false,
-        apiCallSuccess: true,
-        errorType: 'none',
-        titleSimilarity: best.similarity,
-        realTitle: best.paper.title,
-        realAuthors: best.paper.authors?.map(a => a.name),
-      };
-    }
-    return { exists: false, apiCallSuccess: true, errorType: `http_${response.status}` };
-  } catch (error) {
-    const { type, message } = classifyError(error);
+  if (result.error) {
+    const { type, message } = classifyError(result.error);
     console.warn(`S2 Title API error [${type}]: ${message}`);
     return { exists: false, apiCallSuccess: false, errorType: type };
   }
+
+  if (result.data?.data) {
+    const papers = result.data.data;
+    if (papers.length === 0) {
+      return { exists: false, apiCallSuccess: true, errorType: 'none' };
+    }
+
+    const validPapers = papers.filter(p => p.title && p.title.trim().length >= 5);
+    if (validPapers.length === 0) {
+      return { exists: false, apiCallSuccess: true, errorType: 'invalid_response' };
+    }
+
+    const scoredPapers = validPapers.map(paper => ({
+      paper,
+      similarity: calculateTitleSimilarity(title, paper.title),
+    }));
+
+    scoredPapers.sort((a, b) => b.similarity - a.similarity);
+    const best = scoredPapers[0];
+
+    if (best.similarity >= 0.35) {
+      const paper = best.paper;
+      const authors = paper.authors?.map(a => a.name) || [];
+      const isGoodMatch = best.similarity >= 0.55;
+
+      return {
+        exists: isGoodMatch,
+        apiCallSuccess: true,
+        errorType: 'none',
+        titleSimilarity: best.similarity,
+        realTitle: paper.title,
+        realAuthors: authors,
+        realYear: paper.year?.toString(),
+        doi: paper.externalIds?.DOI,
+      };
+    }
+
+    return {
+      exists: false,
+      apiCallSuccess: true,
+      errorType: 'none',
+      titleSimilarity: best.similarity,
+      realTitle: best.paper.title,
+      realAuthors: best.paper.authors?.map(a => a.name),
+    };
+  }
+  return { exists: false, apiCallSuccess: true, errorType: 'none' };
 }
 
 /**

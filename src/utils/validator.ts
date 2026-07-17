@@ -1,5 +1,6 @@
 import type { Reference, VerificationResult, VerificationStatus, ValidationReport } from '@/types/reference';
 import * as crossref from './crossref';
+import { calculateTitleSimilarity } from './crossref';
 import * as openalex from './openalex';
 import * as s2 from './semanticScholar';
 import * as arxiv from './arxiv';
@@ -47,7 +48,18 @@ export async function verifyReference(
       if (crossrefResult.exists && crossrefResult.realAuthors && crossrefResult.realAuthors.length > 0) {
         crossrefResult.authorMatch = crossref.checkAuthorMatch(ref.author, crossrefResult.realAuthors);
       }
-      if (crossrefResult.exists && (!crossrefResult.realTitle || crossrefResult.realTitle.trim().length < 5)) {
+      // 验证 DOI 结果的 title 是否与输入匹配（防止 DOI 对应错误论文）
+      if (crossrefResult.exists && crossrefResult.realTitle && crossrefResult.realTitle.length >= 5) {
+        const sim = calculateTitleSimilarity(ref.title, crossrefResult.realTitle);
+        if (sim < 0.5) {
+          // DOI 返回了错误的论文（可能是 DOI 被重新分配或数据集 DOI）
+          console.warn(`CrossRef DOI mismatch: input="${ref.title}" vs api="${crossrefResult.realTitle}" (sim=${sim.toFixed(2)})`);
+          crossrefResult.exists = false;
+          crossrefResult.errorType = 'invalid_doi';
+        } else {
+          crossrefResult.titleSimilarity = sim;
+        }
+      } else if (crossrefResult.exists) {
         crossrefResult.realTitle = ref.title;
         crossrefResult.titleSimilarity = 1.0;
       }
@@ -68,7 +80,16 @@ export async function verifyReference(
         if (openalexResult.exists && openalexResult.realAuthors && openalexResult.realAuthors.length > 0) {
           openalexResult.authorMatch = openalex.checkAuthorMatch(ref.author, openalexResult.realAuthors);
         }
-        if (openalexResult.exists && (!openalexResult.realTitle || openalexResult.realTitle.trim().length < 5)) {
+        if (openalexResult.exists && openalexResult.realTitle && openalexResult.realTitle.length >= 5) {
+          const sim = calculateTitleSimilarity(ref.title, openalexResult.realTitle);
+          if (sim < 0.5) {
+            console.warn(`OpenAlex DOI mismatch: input="${ref.title}" vs api="${openalexResult.realTitle}" (sim=${sim.toFixed(2)})`);
+            openalexResult.exists = false;
+            openalexResult.errorType = 'invalid_doi';
+          } else {
+            openalexResult.titleSimilarity = sim;
+          }
+        } else if (openalexResult.exists) {
           openalexResult.realTitle = ref.title;
           openalexResult.titleSimilarity = 1.0;
         }
@@ -90,7 +111,16 @@ export async function verifyReference(
         if (s2Result.exists && s2Result.realAuthors && s2Result.realAuthors.length > 0) {
           s2Result.authorMatch = crossref.checkAuthorMatch(ref.author, s2Result.realAuthors);
         }
-        if (s2Result.exists && (!s2Result.realTitle || s2Result.realTitle.trim().length < 5)) {
+        if (s2Result.exists && s2Result.realTitle && s2Result.realTitle.length >= 5) {
+          const sim = calculateTitleSimilarity(ref.title, s2Result.realTitle);
+          if (sim < 0.5) {
+            console.warn(`S2 DOI mismatch: input="${ref.title}" vs api="${s2Result.realTitle}" (sim=${sim.toFixed(2)})`);
+            s2Result.exists = false;
+            s2Result.errorType = 'invalid_doi';
+          } else {
+            s2Result.titleSimilarity = sim;
+          }
+        } else if (s2Result.exists) {
           s2Result.realTitle = ref.title;
           s2Result.titleSimilarity = 1.0;
         }
